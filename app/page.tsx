@@ -1,103 +1,212 @@
-import Image from "next/image";
+"use client";
+import { useCallback, useMemo } from "react";
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  addEdge,
+  useEdgesState,
+  useNodesState,
+  Connection,
+  Node,
+  Edge,
+  NodeTypes,
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import ChatNode, { ChatNodeData } from "./components/chat-node";
+import { Plus } from "lucide-react";
 
 export default function Home() {
-  return (
-    <div className="font-sans grid grid-rows-[20px_1fr_20px] items-center justify-items-center min-h-screen p-8 pb-20 gap-16 sm:p-20">
-      <main className="flex flex-col gap-[32px] row-start-2 items-center sm:items-start">
-        <Image
-          className="dark:invert"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={180}
-          height={38}
-          priority
-        />
-        <ol className="font-mono list-inside list-decimal text-sm/6 text-center sm:text-left">
-          <li className="mb-2 tracking-[-.01em]">
-            Get started by editing{" "}
-            <code className="bg-black/[.05] dark:bg-white/[.06] font-mono font-semibold px-1 py-0.5 rounded">
-              app/page.tsx
-            </code>
-            .
-          </li>
-          <li className="tracking-[-.01em]">
-            Save and see your changes instantly.
-          </li>
-        </ol>
+  const nodeTypes = useMemo<NodeTypes>(() => ({ chat: ChatNode }), []);
 
-        <div className="flex gap-4 items-center flex-col sm:flex-row">
-          <a
-            className="rounded-full border border-solid border-transparent transition-colors flex items-center justify-center bg-foreground text-background gap-2 hover:bg-[#383838] dark:hover:bg-[#ccc] font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 sm:w-auto"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={20}
-              height={20}
-            />
-            Deploy now
-          </a>
-          <a
-            className="rounded-full border border-solid border-black/[.08] dark:border-white/[.145] transition-colors flex items-center justify-center hover:bg-[#f2f2f2] dark:hover:bg-[#1a1a1a] hover:border-transparent font-medium text-sm sm:text-base h-10 sm:h-12 px-4 sm:px-5 w-full sm:w-auto md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Read our docs
-          </a>
-        </div>
-      </main>
-      <footer className="row-start-3 flex gap-[24px] flex-wrap items-center justify-center">
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
+  const [nodes, setNodes, onNodesChange] = useNodesState<Node<ChatNodeData>>(
+    []
+  );
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+
+  const defaultChatData = useCallback(
+    (): ChatNodeData => ({
+      model: "gpt-4o-mini",
+      provider: "openai",
+      input: "",
+      output: "",
+      isLoading: false,
+      error: "",
+      updateNode: () => {},
+      onInfer: () => {},
+      onDelete: () => {},
+    }),
+    []
+  );
+
+  const updateNode = useCallback(
+    (id: string, partial: Partial<ChatNodeData>) => {
+      setNodes((nds) =>
+        nds.map((n) =>
+          n.id === id ? { ...n, data: { ...n.data, ...partial } } : n
+        )
+      );
+    },
+    [setNodes]
+  );
+
+  const getConversationHistory = useCallback(
+    (targetId: string): string[] => {
+      const collected: string[] = [];
+      const visited = new Set<string>();
+      function dfs(nodeId: string) {
+        if (visited.has(nodeId)) return;
+        visited.add(nodeId);
+        const incoming = edges.filter((e) => e.target === nodeId);
+
+        for (const e of incoming) {
+          const sourceNode = nodes.find((n) => n.id === e.source);
+
+          if (sourceNode) {
+            // First collect from ancestors
+            dfs(sourceNode.id);
+            // Then add this node's conversation
+            const input = sourceNode.data.input?.trim();
+            const output = sourceNode.data.output?.trim();
+            if (input) {
+              collected.push(`User: ${input}`);
+            }
+            if (output) {
+              collected.push(`Assistant: ${output}`);
+            }
+          }
+        }
+      }
+      dfs(targetId);
+      return collected;
+    },
+    [edges, nodes]
+  );
+
+  const onConnect = useCallback(
+    (connection: Connection) => {
+      setEdges((eds) => addEdge(connection, eds));
+    },
+    [setEdges]
+  );
+
+  const onAddNode = useCallback(() => {
+    const id = `n${Math.floor(Math.random() * 1_000_000)}`;
+    setNodes((nds) =>
+      nds.concat({
+        id,
+        type: "chat",
+        position: {
+          x: 200 + Math.random() * 200,
+          y: 100 + Math.random() * 200,
+        },
+        data: defaultChatData(),
+      })
+    );
+  }, [setNodes, defaultChatData]);
+
+  const onDeleteNode = useCallback((id: string) => {
+    setNodes((nds) => nds.filter((n) => n.id !== id));
+    setEdges((eds) => eds.filter((e) => e.source !== id && e.target !== id));
+  }, [setNodes, setEdges]);
+
+  const onInfer = useCallback(
+    async (id: string) => {
+      const node = nodes.find((n) => n.id === id);
+      if (!node) return;
+
+      const history = getConversationHistory(id);
+
+      // Build proper message structure
+      const systemPrompt =
+        history.length > 0
+          ? `You are a helpful AI assistant. The conversation history below contains previous messages from connected chat nodes. Treat this as one continuous conversation and reference the previous context naturally when relevant.`
+          : "You are a helpful AI assistant.";
+
+      const messages = [{ role: "system", content: systemPrompt }];
+
+      // Add conversation history as alternating user/assistant messages
+      for (let i = 0; i < history.length; i++) {
+        const line = history[i];
+        if (line.startsWith("User: ")) {
+          messages.push({ role: "user", content: line.substring(6) });
+        } else if (line.startsWith("Assistant: ")) {
+          messages.push({ role: "assistant", content: line.substring(11) });
+        }
+      }
+
+      // Add current user input
+      messages.push({ role: "user", content: node.data.input });
+
+      updateNode(id, { isLoading: true, error: "", output: "" });
+      try {
+        const res = await fetch("/api/infer", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ 
+            model: node.data.model, 
+            provider: node.data.provider,
+            messages 
+          }),
+        });
+        
+        if (!res.ok) {
+          const errorData = await res.json();
+          throw new Error(errorData?.error || "Request failed");
+        }
+
+        const reader = res.body?.getReader();
+        const decoder = new TextDecoder();
+        let output = "";
+
+        if (reader) {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            const chunk = decoder.decode(value);
+            output += chunk;
+            updateNode(id, { output });
+          }
+        }
+      } catch (e: unknown) {
+        const message = e instanceof Error ? e.message : String(e);
+        updateNode(id, { error: message });
+      } finally {
+        updateNode(id, { isLoading: false });
+      }
+    },
+    [nodes, getConversationHistory, updateNode]
+  );
+
+  const nodesWithHandlers: Node<ChatNodeData>[] = nodes.map((n) => ({
+    ...n,
+    data: { ...n.data, updateNode, onInfer, onDelete: onDeleteNode },
+  }));
+
+  return (
+    <div className="h-screen w-screen">
+      <div className="absolute z-10 m-3">
+        <button
+          onClick={onAddNode}
+          className="w-8 h-8 rounded-full bg-white border border-gray-200 shadow-sm hover:shadow-md hover:bg-gray-50 flex items-center justify-center transition-all"
+          title="Add Chat Node"
         >
-          <Image
-            aria-hidden
-            src="/file.svg"
-            alt="File icon"
-            width={16}
-            height={16}
-          />
-          Learn
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/window.svg"
-            alt="Window icon"
-            width={16}
-            height={16}
-          />
-          Examples
-        </a>
-        <a
-          className="flex items-center gap-2 hover:underline hover:underline-offset-4"
-          href="https://nextjs.org?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          <Image
-            aria-hidden
-            src="/globe.svg"
-            alt="Globe icon"
-            width={16}
-            height={16}
-          />
-          Go to nextjs.org →
-        </a>
-      </footer>
+          <Plus className="h-4 w-4 text-gray-600" />
+        </button>
+      </div>
+      <ReactFlow
+        nodes={nodesWithHandlers}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        nodeTypes={nodeTypes}
+        fitView
+      >
+        <Background />
+        <Controls />
+      </ReactFlow>
     </div>
   );
 }
